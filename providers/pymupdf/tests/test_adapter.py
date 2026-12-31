@@ -3133,6 +3133,25 @@ class CrossStitchTests(AdapterTestCase):
         with Image.open(one) as first, Image.open(two) as second:
             self.assertEqual(first.tobytes(), second.tobytes())
 
+    def test_threads_have_the_colours_that_the_picture_shows(self):
+        srgb = ImageCms.ImageCmsProfile(ImageCms.createProfile("sRGB")).tobytes()
+        turned = srgb.replace(b"rXYZ", b"????", 1).replace(b"gXYZ", b"rXYZ", 1).replace(b"????", b"gXYZ", 1)     # its red is our green
+        for name, profile, seen in (("plain", None, (220, 30, 30)), ("srgb", srgb, (220, 30, 30)), ("turned", turned, (30, 220, 30)),
+                                    ("damaged", srgb[:40] + b"\0" * 60, (220, 30, 30))):
+            for mode in ("RGB", "RGBA", "P") if name == "turned" else ("RGB",):
+                with self.subTest(profile=name, mode=mode):
+                    logo = Image.new("RGBA", (100, 100), (0, 0, 0, 0) if mode == "RGBA" else "white")
+                    logo.paste((220, 30, 30, 255), (10, 10, 90, 90))
+                    logo = logo.convert(mode)
+                    if profile:
+                        logo.info["icc_profile"] = profile
+                    out = self.stitch(logo, width_stitches=20)
+                    self.assertEqual((out["document"]["props"]["stitches_total"], out["document"]["props"]["colors"]),
+                                     (256, 1) if mode == "RGBA" else (400, 2))
+                    with fitz.open(out["document"]["path"]) as doc:
+                        thread = re.search(r"#(\w{6})", doc[1].get_text())[1]
+                    self.assertLessEqual(max(abs(a - b) for a, b in zip(bytes.fromhex(thread), seen)), 1, thread)
+
     def test_an_animation_is_refused_and_a_phone_photo_is_not(self):
         frames = [Image.new("RGB", (40, 40), color) for color in ("red", "blue")]
         for name, save in (("moving.gif", {"save_all": True}), ("phone.jpg", {"format": "MPO", "save_all": True})):

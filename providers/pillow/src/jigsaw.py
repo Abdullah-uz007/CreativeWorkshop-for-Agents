@@ -8,6 +8,8 @@ import io
 
 from PIL import Image, ImageDraw, ImageOps
 
+from image_inputs import _optimize_color_mode_losslessly
+
 # One edge from (0, 0) to (1, 0) with a tab toward +y, as cubic curves; y is in units of the knob size.
 TAB = (((0.00, 0.00), (0.20, 0.00), (0.42, -0.10), (0.40, 0.20)),
        ((0.40, 0.20), (0.38, 0.45), (0.26, 0.55), (0.29, 0.75)),
@@ -95,7 +97,7 @@ def make(path, settings, out_dir):
             im = Image.frombytes("L", im.size, data[0 if im.mode == "I;16B" else 1::2])
         elif im.mode in ("I", "F"):
             raise ValueError("a 32-bit gray picture does not say which value is white; save it with 8 or 16 bits first")
-        rgba = im.convert("RGBA")
+        rgba = _optimize_color_mode_losslessly(im).convert("RGBA")
     if min(rgba.size) < 16:
         raise ValueError("the picture is too small to cut into pieces")
     picture = Image.new("RGBA", rgba.size, "white")

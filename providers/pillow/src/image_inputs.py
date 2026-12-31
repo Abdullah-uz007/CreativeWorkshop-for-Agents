@@ -1,9 +1,10 @@
 """Image loading, bit depth and built-in font checks shared by the Pillow tools."""
+import io
 import math
 from array import array
 from contextlib import contextmanager
 
-from PIL import ExifTags, Image, ImageFont
+from PIL import ExifTags, Image, ImageCms, ImageFont
 
 
 def _resolution(image):
@@ -129,6 +130,41 @@ def _to_8bit(image):
         alpha[transparent] = 0
         image.putalpha(samples.point(alpha, "L"))
     return image
+
+
+def _convert_to_srgb_losslessly(img):
+    """Convert embedded CMYK or wide-gamut ICC profiles to sRGB so colors stay true after stripping ICC."""
+    icc_bytes = img.info.get("icc_profile")
+    if icc_bytes:
+        try:
+            src_profile = ImageCms.ImageCmsProfile(io.BytesIO(icc_bytes))
+            srgb_profile = ImageCms.createProfile("sRGB")
+            return ImageCms.profileToProfile(img, src_profile, srgb_profile, outputMode="RGB")
+        except Exception:
+            pass
+    return img
+
+
+def _optimize_color_mode_losslessly(img):
+    """Normalize color mode to sRGB RGB/RGBA and drop fully opaque redundant alpha channels."""
+    alpha = None
+    if img.mode == "I;16" and "transparency" in img.info:
+        opacity = [255] * 65536
+        opacity[img.info["transparency"]] = 0
+        alpha = img.convert("I").point(opacity, mode="L")
+        img = img.convert("L")
+        img.info.pop("transparency", None)
+    elif img.has_transparency_data:
+        if img.mode not in ("LA", "RGBA"):
+            img = img.convert("LA" if img.mode in ("1", "L") else "RGBA")
+        alpha = img.getchannel("A")
+        img = img.getchannel("L") if img.mode == "LA" else img.convert("RGB")
+    img = _convert_to_srgb_losslessly(img)
+    if img.mode != "RGB":
+        img = img.convert("RGB")
+    if alpha is not None and alpha.getextrema()[0] < 255:
+        img.putalpha(alpha)
+    return img
 
 
 def _text_font(size, text):

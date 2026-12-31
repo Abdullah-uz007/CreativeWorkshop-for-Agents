@@ -1,10 +1,11 @@
 """Turn a picture into a cross-stitch pattern: a grid of thread colours, a chart to read and a shopping list."""
 import collections
+import io
 import math
 import os
 
 import fitz
-from PIL import Image, ImageDraw, ImageOps
+from PIL import Image, ImageCms, ImageDraw, ImageOps
 
 # Signs that stay apart from each other at the size of a stitch.
 SIGNS = "XO+SAZ=T#HV3ENL7K%U2CP4WJ&6RY<M5D>8G?9BQF@"
@@ -81,6 +82,15 @@ def pattern(path, s):
         picture = picture.convert("I").point(lambda value: (value + 128) / 257).convert("L")
     elif picture.mode in ("I", "F"):
         raise ValueError("its pixels are measurements, not a picture. Save it as an ordinary PNG first")
+    profile = picture.info.get("icc_profile")
+    if picture.mode not in ("L", "CMYK") or picture.has_transparency_data:
+        picture = picture.convert("RGBA" if picture.has_transparency_data else "RGB")
+    if profile:         # threads are bought by the colours that viewers show
+        try:
+            picture = ImageCms.profileToProfile(picture, io.BytesIO(profile), ImageCms.createProfile("sRGB"),
+                                                outputMode="RGBA" if picture.mode == "RGBA" else "RGB")
+        except ImageCms.PyCMSError:
+            pass        # a damaged profile: viewers show the colours as they are
     picture = picture.convert("RGBA")
     wide = int(s.get("width_stitches", 80))
     high = round(wide * picture.height / picture.width)

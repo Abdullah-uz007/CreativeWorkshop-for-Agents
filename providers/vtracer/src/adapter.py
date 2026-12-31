@@ -2,6 +2,7 @@
 
 Maps the tool-neutral contract settings (palette, curves …) to vtracer's own options.
 """
+import io
 import json
 import os
 import re
@@ -9,7 +10,7 @@ import sys
 from importlib.metadata import version
 
 import vtracer
-from PIL import ExifTags, Image, ImageChops, ImageFilter, ImageOps, ImageStat
+from PIL import ExifTags, Image, ImageChops, ImageCms, ImageFilter, ImageOps, ImageStat
 
 CURVES = {"smooth": "spline", "polygon": "polygon", "pixel": "pixel"}
 LEVELS = 10
@@ -19,21 +20,39 @@ NEARLY_SOLID = 247
 EXTENSIONS = {"PNG": (".png",), "JPEG": (".jpg", ".jpeg"), "WEBP": (".webp",), "BMP": (".bmp",), "GIF": (".gif",), "TIFF": (".tif", ".tiff")}
 
 
+def _in_srgb(image):
+    """The picture in the colours that viewers show, or itself when it has no colour profile that fits."""
+    profile = image.info.get("icc_profile")
+    if not profile:
+        return image
+    pixels = image
+    if image.mode in ("P", "PA") or image.has_transparency_data:
+        pixels = image.convert("RGBA" if image.has_transparency_data else "RGB")
+    try:
+        return ImageCms.profileToProfile(pixels, io.BytesIO(profile), ImageCms.createProfile("sRGB"),
+                                         outputMode="RGBA" if pixels.mode == "RGBA" else "RGB")
+    except ImageCms.PyCMSError:
+        return image
+
+
 def _readable(path, folder):
     """The picture as vtracer can read it.
 
-    It ignores the EXIF orientation tag phones write, and goes by the extension, which is often wrong on pictures from the web.
+    It ignores the EXIF orientation tag phones write and the colour profile, and goes by the extension, which is often
+    wrong on pictures from the web.
     """
     try:
         with Image.open(path) as im:
             named_right = path.lower().endswith(EXTENSIONS.get(im.format, ()))
-            if named_right and im.getexif().get(ExifTags.Base.Orientation, 1) == 1:
-                return path
+            upright = im.getexif().get(ExifTags.Base.Orientation, 1) == 1
             turned = ImageOps.exif_transpose(im)
+            shown = _in_srgb(turned)
+            if named_right and upright and shown is turned:
+                return path
     except (OSError, Image.DecompressionBombError):     # leave unreadable and huge files to vtracer
         return path
     copy = os.path.join(folder, "upright.png")
-    (turned.convert("RGB") if turned.mode == "CMYK" else turned).save(copy)
+    (shown.convert("RGB") if shown.mode == "CMYK" else shown).save(copy)
     return copy
 
 

@@ -16,7 +16,7 @@ import unittest
 import zipfile
 import zlib
 
-from PIL import Image, ImageChops, ImageCms, ImageDraw, ImageEnhance, ImageOps, ImageStat
+from PIL import Image, ImageChops, ImageCms, ImageColor, ImageDraw, ImageEnhance, ImageOps, ImageStat
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from test_sheet_panels import SheetPanelsTest  # noqa: E402,F401
@@ -507,6 +507,41 @@ class Adapter(unittest.TestCase):
                     out = self.invoke(capability, {setting: paths[added], **more}, paths[base])["result"]["outputs"]["image"]
                     for value, wanted in zip(_open_copy(out["path"]).getpixel((20, 20)), expected):
                         self.assertAlmostEqual(value, wanted, delta=3)
+
+    def test_colours_taken_from_a_picture_are_the_ones_it_shows(self):
+        srgb = ImageCms.ImageCmsProfile(ImageCms.createProfile("sRGB")).tobytes()
+        turned = srgb.replace(b"rXYZ", b"????", 1).replace(b"gXYZ", b"rXYZ", 1).replace(b"????", b"gXYZ", 1)     # its red is our green
+        blue = self.png("blue.png", Image.new("RGB", (300, 200), "#2030c0"))
+        other_kit = self.invoke("design.brand.extract-kit@1", {}, blue)["result"]["outputs"]["kit"]["path"]
+        other_kit = shutil.move(other_kit, os.path.join(self.dir, "blue.zip"))
+        for name, profile, seen in (("plain", None, "#dc1e1e"), ("srgb", srgb, "#dc1e1e"), ("turned", turned, "#1edc1e"),
+                                    ("damaged", srgb[:40] + b"\0" * 60, "#dc1e1e")):
+            for mode in ("RGB", "RGBA", "P") if name == "turned" else ("RGB",):
+                with self.subTest(profile=name, mode=mode):
+                    logo = Image.new("RGBA", (300, 200), (0, 0, 0, 0) if mode == "RGBA" else "white")
+                    logo.paste((220, 30, 30, 255), (20, 20, 280, 180))
+                    path = os.path.join(self.dir, "logo.png")
+                    logo.convert(mode).save(path, **({"icc_profile": profile} if profile else {}))
+                    wanted = ImageColor.getrgb(seen)
+                    palette = self.invoke("image.analyze.palette@1", {"colors": 2}, path)["result"]["outputs"]["palette"]["props"]
+                    self.assert_close(ImageColor.getrgb(palette["colors"][0]), wanted)
+                    self.assertEqual(palette["count"], 1 if mode == "RGBA" else 2)          # what is see-through does not count
+                    kit = self.invoke("design.brand.extract-kit@1", {}, path)["result"]["outputs"]["kit"]
+                    self.assert_close(ImageColor.getrgb(kit["props"]["primary"]), wanted)
+                    puzzle = self.invoke("image.convert.jigsaw@1", {"pieces": 4}, path)["result"]["outputs"]["archive"]["path"]
+                    with zipfile.ZipFile(puzzle) as z, z.open("print.png") as f, Image.open(f) as printed:
+                        self.assert_close(printed.getpixel((40, 40)), wanted)
+                        self.assertEqual(printed.getpixel((2, 2)), (255, 255, 255))
+                    card = self.call({"method": "invoke", "params": {
+                        "capability": "design.brand.apply-kit@1", "settings": {}, "output_dir": self.dir,
+                        "inputs": {"source": {"path": path}, "kit": {"path": other_kit}}}})[0]["result"]["outputs"]["image"]["path"]
+                    count, color = max((count, color) for count, color in _open_copy(card).convert("RGB").getcolors(1 << 24)
+                                       if max(color) - min(color) > 150 and color[2] < 60)          # the picture, not the blue kit
+                    self.assert_close(color, wanted)
+                    self.assertGreater(count, 5000)
+
+    def assert_close(self, color, wanted):
+        self.assertLessEqual(max(abs(a - b) for a, b in zip(color, wanted)), 1, (color, wanted))
 
     def dpi_of(self, source):
         """The resolution that a file states, in whole numbers. Pillow says 1 when a TIFF states none."""
