@@ -144,6 +144,88 @@ class Slides(unittest.TestCase):
         self.same(pages[1], SEA)
         self.assertEqual(len(self.take(path, min_seconds=5)[0]), 1)
 
+    def test_buttons_that_pop_up_make_no_slides(self):
+        """The bar of a presentation program over the foot of the slides, whenever the mouse moves."""
+        plain = [card(title, *lines) for title, *lines in (("Rivers", "shape the land"), ("The sea", "has its tides"), ("Deltas", "grow slowly"),
+                                                           ("Lakes", "are still", "and deep", "and cold", "and old", "and blue"))]
+        for picture in plain:
+            cv2.putText(picture, "A talk on water", (250, 350), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (90, 90, 90), 1, cv2.LINE_AA)
+        barred = [picture.copy() for picture in plain]
+        for number, picture in enumerate(barred, 1):
+            cv2.rectangle(picture, (20, 318), (340, 356), (30, 30, 30), -1)
+            for x in range(40, 320, 40):
+                cv2.circle(picture, (x, 337), 7, (230, 230, 230), 2, cv2.LINE_AA)
+            cv2.putText(picture, str(number), (325, 342), cv2.FONT_HERSHEY_SIMPLEX, 0.4, (230, 230, 230), 1, cv2.LINE_AA)
+        parts = [(plain[0], 6), (barred[0], 3), (barred[1], 3), (plain[1], 6), (barred[1], 3), (plain[2], 6), (barred[2], 3), (barred[3], 3), (plain[3], 6)]
+        noise = np.random.default_rng(5).integers(0, 255, (40, 9, 16, 3), np.uint8)
+
+        def beside(slide):
+            def frame(n):
+                picture = slide.copy()
+                picture[:90, 520:] = cv2.resize(noise[n % 40], (120, 90))
+                return picture
+            return frame
+
+        speaker = [(beside(picture), seconds) for picture, seconds in parts]
+        for parts, steps in ((parts, "last"), (parts, "all"), (speaker, "last")):
+            pages, shown = self.take(film(self.folder, parts), steps=steps)
+            for page, picture in zip(pages, plain, strict=True):
+                self.same(page[90:], picture[90:])
+            self.assertEqual(shown, [[[0, 8.5]], [[9, 20.5]], [[21, 29.5]], [[30, 38.5]]])
+
+    def test_the_foot_of_the_slides_is_not_what_pops_up(self):
+        """A browser shows another address there each time, so the foot below it is what looks the same on all slides."""
+        plain = [card(title, line) for title, line in (("Rivers", "shape the land"), ("The sea", "has its tides"), ("Deltas", "grow slowly"), ("Lakes", "are still"))]
+        parts = []
+        for picture, address in zip(plain, ("example.org/rivers", "water.example/tides/2", "delta.example/slow", "lakes.example/of/the/north")):
+            cv2.putText(picture, "A talk on water, page by page", (30, 345), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (90, 90, 90), 1, cv2.LINE_AA)
+            linked = picture.copy()
+            cv2.rectangle(linked, (0, 325), (330, 359), (225, 225, 225), -1)
+            cv2.putText(linked, address, (10, 347), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (60, 60, 60), 1, cv2.LINE_AA)
+            parts += [(picture, 5), (linked, 3), (picture, 3)]
+        pages, _ = self.take(film(self.folder, parts))
+        for picture in plain:
+            self.assertLess(min(np.abs(page[320:].astype(int) - picture[320:]).mean() + np.abs(page[:320].astype(int) - picture[:320]).mean() for page in pages), 4)
+
+    def test_what_stays_on_a_slide_belongs_to_it(self):
+        """The same stamp comes on every slide, and a last line at the same place. Neither goes away before the slide does."""
+        plain = [card(*lines) for lines in (("Rivers", "shape the land"), ("The sea", "has its tides"), ("Deltas", "grow slowly"), ("Lakes", "are still"))]
+        full = [picture.copy() for picture in plain]
+        for picture in full:
+            cv2.rectangle(picture, (380, 280), (620, 340), (60, 160, 60), -1)
+            cv2.putText(picture, "Correct!", (400, 322), cv2.FONT_HERSHEY_SIMPLEX, 1.2, (255, 255, 255), 3, cv2.LINE_AA)
+        pages, _ = self.take(film(self.folder, [part for pair in zip(plain, full) for part in ((pair[0], 4), (pair[1], 4))]))
+        for page, picture in zip(pages, full, strict=True):
+            self.same(page, picture)
+
+    def test_slides_that_differ_in_one_line(self):
+        titles = ("Continuity", "Avoid a power vacuum", "Talent development", "Too busy", "Attitude of leaders", "Look for a mentor")
+        cards = [cv2.putText(card(title), "a talk, page by page", (30, 345), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (90, 90, 90), 1, cv2.LINE_AA) for title in titles]
+        pages, _ = self.take(film(self.folder, [(cards[n], 3) for n in (0, 1, 2, 1, 2, 3, 4, 3, 5)]))
+        for page, picture in zip(pages, cards, strict=True):
+            self.same(page, picture)
+
+    def test_one_small_word_is_a_new_slide_and_a_pointer_is_not(self):
+        cards = [card("") for _ in range(4)]
+        for picture, title in zip(cards, ("Credentials", "Project history", "Budget 2026", "Newcomers")):
+            cv2.putText(picture, title, (30, 57), cv2.FONT_HERSHEY_SIMPLEX, 0.4, (90, 90, 90), 1, cv2.LINE_AA)
+            cv2.putText(picture, "a talk about all of these things, page by page", (30, 340), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (90, 90, 90), 1, cv2.LINE_AA)
+
+        def pointed(slide):
+            def frame(n):
+                picture = slide.copy()
+                x, y = 200 + (n // 12 * 97) % 300, 100 + (n // 12 * 61) % 200
+                cv2.fillPoly(picture, [np.array([(x, y), (x, y + 10), (x + 7, y + 7)])], (0, 0, 0))
+                return picture
+            return frame
+
+        path = film(self.folder, [(pointed(picture), 7) for picture in cards])
+        self.assertEqual(len(self.take(path, change=3)[0]), 1)
+        pages, shown = self.take(path)
+        self.assertEqual([times[0][0] // 7 for times in shown], [0, 1, 2, 3])
+        for page, picture in zip(pages, cards, strict=True):
+            self.same(page[45:62, 30:140], picture[45:62, 30:140])
+
     def test_a_recording_that_stores_only_changes(self):
         """The picture at second 5 is the frame stored at second 0; the next one is stored at second 6."""
         for n, picture in enumerate((RIVER, SEA, DELTA, DELTA)):

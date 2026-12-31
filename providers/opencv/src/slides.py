@@ -2,7 +2,8 @@
 
 The video is looked at twice a second, on small gray copies cut into cells. A cell that keeps changing, such as the
 camera picture of the speaker, a clock or a film on the slide, says nothing about the slide and is left out. What
-stands still between two changes of the other cells is a slide.
+stands still between two changes of the other cells is a slide. What pops up over several slides, such as the buttons
+of a presentation program, is no part of them.
 """
 import json
 import os
@@ -18,11 +19,15 @@ RATE = 2                    # looks a second
 SIDE, CELL = 480, 15        # pixels of the long side of the small copies, and of the cells they are cut into
 DIFFERENT = 20              # gray levels, more than compression changes in a picture that stands still
 SPOT = 8                    # pixels that must differ before a cell counts as changed
+WORD = 4                    # changed cells side by side are a new word, however small. A mouse pointer has two at most.
+                            # Above one percent of change a word has to be longer in the same measure
 RUN = 4                     # seconds of changes without a stop that no slide and no fade between slides takes
 OFTEN, AROUND = 0.3, 20     # a busy cell changes in this share of the looks, this many seconds before and after; slides
                             # of two seconds each change it in a quarter of them
 FILM = 0.6                  # with this share of busy cells it is a film and not a slide
 GONE = 0.2                  # share of the lettering of a slide that has to go before little of it counts as a lot
+LARGE = 0.2                 # share of the picture that a bar, a menu or a note that pops up covers at most
+TIMES, AWAY = 3, 2          # it is on this many different slides, and this often it goes away while the slide stays
 PAGE = 960                  # points of the long side of a page, as in a slide of 13.33 inches
 
 
@@ -56,6 +61,13 @@ def _cells(mask):
     """Which cells of a small copy hold enough marked pixels."""
     height, width = mask.shape
     return mask.reshape(height // CELL, CELL, width // CELL, CELL).sum((1, 3)) >= SPOT
+
+
+def _word(cells, change):
+    """Whether enough cells side by side are marked, in one picture or in each of several."""
+    wide = round(WORD * max(1, change * 100))
+    last = cells.shape[-1] - wide + 1
+    return np.logical_and.reduce([cells[..., n:max(n, last + n)] for n in range(wide)]).any((-2, -1))
 
 
 def _busy(moved):
@@ -92,7 +104,8 @@ def still(clip, crop, change, seconds):
     moved = np.array(moved)
     busy = _busy(moved)
     film = busy.mean((1, 2)) > FILM
-    quiet = ((moved & ~busy[1:]).mean((1, 2)) < change) & ~film[1:]
+    moved &= ~busy[1:]
+    quiet = (moved.mean((1, 2)) < change) & ~_word(moved, change) & ~film[1:]
     found, start = [], None
     for look, calm in enumerate([*quiet, False]):
         if calm and start is None:
@@ -121,6 +134,7 @@ class Slide:
         edges = cv2.morphologyEx(small, cv2.MORPH_GRADIENT, np.ones((3, 3), np.uint8)) > DIFFERENT
         self.small, self.marks = small.ravel().astype(np.int16), np.flatnonzero(edges.ravel() & ~self.busy)
         self.cells, self.columns = busy.size, busy.shape[1]
+        self.covered = 0                                    # things that lie on it
         self.size = picture.shape[1], picture.shape[0]
         self.jpeg = cv2.imencode(".jpg", picture, [cv2.IMWRITE_JPEG_QUALITY, 95, cv2.IMWRITE_JPEG_SAMPLING_FACTOR,
                                                    cv2.IMWRITE_JPEG_SAMPLING_FACTOR_444])[1].tobytes()
@@ -134,8 +148,75 @@ class Slide:
         if len(gone) > GONE * len(marks):
             return False
         row, column = np.divmod(gone, self.columns * CELL)
-        cells = np.bincount(row // CELL * self.columns + column // CELL)
-        return (cells >= SPOT).sum() < change * self.cells
+        cells = np.bincount(row // CELL * self.columns + column // CELL, minlength=self.cells).reshape(-1, self.columns) >= SPOT
+        return cells.sum() < change * self.cells and not _word(cells, change)
+
+    def cover(self, part):
+        """Leave out some rows and columns of cells, because something else lies on the slide there."""
+        self.busy.reshape(-1, self.columns * CELL)[_pixels(part)] = True
+        self.marks = self.marks[~self.busy[self.marks]]
+        self.covered += 1
+
+
+def _pixels(part):
+    """Rows and columns of a small copy from those of its cells."""
+    return tuple(slice(side.start * CELL, side.stop * CELL) for side in part)
+
+
+def _largest(cells):
+    """The rows and columns around the largest group of changed cells, if it has the size of something that pops up."""
+    count, _, about, _ = cv2.connectedComponentsWithStats(cells.astype(np.uint8), connectivity=8)
+    if count < 2:
+        return None
+    x, y, wide, high, _ = about[1 + np.argmax(about[1:, cv2.CC_STAT_AREA])]
+    return (slice(y, y + high), slice(x, x + wide)) if wide >= WORD and wide * high <= LARGE * cells.size else None
+
+
+def uncover(slides, seconds, change):
+    """Find what pops up over the slides, such as the buttons of a presentation program, and leave it out of them.
+
+    It looks the same on different slides, and it goes away again while the slide stays. New words on a slide do not.
+    When in doubt nothing is left out: a slide that comes twice is better than one that is hidden.
+    """
+    small = np.array([slide.small for slide in slides], np.uint8).reshape(len(slides), -1, slides[0].columns * CELL)
+    marks, busy = np.zeros(small.shape, bool), np.array([slide.busy for slide in slides]).reshape(small.shape)
+    for mark, slide in zip(marks, slides):
+        mark.ravel()[slide.marks] = True
+
+    def changed(one, other):
+        return _cells((cv2.absdiff(small[one], small[other]) > DIFFERENT) & ~busy[one] & ~busy[other])
+
+    def same_but(part, one, other):
+        cells = changed(one, other)
+        cells[part] = False
+        return cells.sum() < change * cells.size
+
+    def on_top(part, on):
+        """Whether this look is the thing on the slide and not the slide below it: there is more to see, for less time."""
+        lines = marks[(slice(None), *_pixels(part))].sum((1, 2))
+        both = [(a, b) if on[a] else (b, a) for _, a, b in pops if on[a] != on[b]]
+        above, below = (list(side) for side in zip(*both)) if both else ([], [])
+        return lines[above].sum() > lines[below].sum() and seconds[above].sum() < seconds[below].sum()
+
+    pops = [(_largest(changed(n, n + 1)), n, n + 1) for n in range(len(slides) - 1)]
+    pops = [pop for pop in pops if pop[0] and same_but(*pop)]           # only this part changes from one to the next
+    looks = []                                                          # (part, which slides look like one of them there)
+    for part, *both in pops:
+        there, lines = (every[(slice(None), *_pixels(part))] for every in (small, marks))
+        for n in both:
+            if lines[n].any() and not any(part == known and on[n] for known, on in looks):
+                differ = np.abs(there.astype(np.int16) - there[n]) > DIFFERENT
+                looks.append((part, differ.sum((1, 2)) <= GONE * (lines | lines[n]).sum((1, 2))))
+    looks = [look for look in looks if on_top(*look)]
+    while pops and looks:
+        part, on = max(looks, key=lambda look: sum(look[1][a] != look[1][b] for _, a, b in pops))
+        shown = np.flatnonzero(on)
+        if (1 + sum(not same_but(part, a, b) for a, b in zip(shown, shown[1:])) < TIMES
+                or sum(on[a] and not on[b] for _, a, b in pops) < AWAY):
+            break
+        for n in shown:
+            slides[n].cover(part)
+        pops = [pop for pop in pops if on[pop[1]] == on[pop[2]]]
 
 
 def _any(looks):
@@ -162,9 +243,10 @@ def _shown(clip, crop, looks):
 
 def gather(pictures, stretches, change, steps):
     """The slides in order. One that comes back is not repeated, and one that fills up is kept when it is full."""
+    stills = [Slide(picture, busy) for (_, _, _, busy), picture in zip(stretches, pictures)]
+    uncover(stills, np.array([end - start for start, end, _, _ in stretches]) / RATE, change)
     slides, at, stays = [], None, False
-    for (start, end, _, busy), picture in zip(stretches, pictures):
-        slide = Slide(picture, busy)
+    for (start, end, _, _), slide in zip(stretches, stills):
         if len(slide.marks) < SPOT:                         # an empty screen
             stays = False
             continue
@@ -175,6 +257,8 @@ def gather(pictures, stretches, change, steps):
         elif place is None:
             place = len(slides)
             slides.append(slide)
+        elif slide.covered < slides[place].covered and slides[place].on(slide, change):
+            slide.shown, slides[place] = slides[place].shown, slide
         shown = slides[place].shown
         if stays and place == at:
             shown[-1][1] = end / RATE

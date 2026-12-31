@@ -28,6 +28,9 @@ The times are exact to half a second.
 The speaker's camera picture, a clock or a film on the slide keeps changing, so it is not taken for a new slide. The
 page shows one moment of it.
 
+The buttons that a presentation program shows when the mouse moves are not taken for a new slide either, once they have
+come and gone on a few slides. The page shows the slide without them, if it was on screen like that for two seconds.
+
 ## Settings
 
 | Setting | Default | What it changes |
@@ -39,13 +42,16 @@ page shows one moment of it.
 
 ## When the result is not right
 
-- **One slide comes out twice.** The speaker sat still for a long time and then moved. Cut the speaker away with
-  `box`, or raise `change` to 3.
+- **One slide comes out twice.** The speaker sat still for a long time and then moved: cut the speaker away with
+  `box`, or raise `change` to 3. Or the recording switched between two views of the slide, one large and one small:
+  take one of the pages out with `document.pdf.delete-pages`.
+- **Buttons or a menu cover part of a page.** Set `min_seconds` to 1, so that a short moment without them is enough.
+  This can add a few pages that were shown only briefly.
 - **Slides that look alike are missing.** Lower `change` to 0.3. By default, a single new number on a slide is too
   little to count.
 - **There are pages of the speaker.** A camera that stands still looks like a slide. Take these pages out with
   `document.pdf.delete-pages`.
-- **A page that scrolls**, such as a website, gives a page for every place where it stopped.
+- **A program or a website** that is shown live gives a page for every menu that opens and every place where it stopped.
 
 ## Go on with the PDF
 
