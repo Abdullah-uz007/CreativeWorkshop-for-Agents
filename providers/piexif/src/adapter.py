@@ -1,6 +1,7 @@
 """Read image, audio, video and PDF metadata, and edit supported tags."""
 import base64
 import heapq
+import itertools
 import json
 import os
 import shutil
@@ -18,11 +19,13 @@ from mutagen.aiff import AIFFFile
 from mutagen.easyid3 import EasyID3
 from mutagen.id3 import COMM, TCOP, TIT2, TPE1
 from mutagen.wave import RiffFile
-from PIL import ExifTags, Image, ImageOps, JpegImagePlugin, PngImagePlugin
+from PIL import ExifTags, Image, ImageOps, JpegImagePlugin, PngImagePlugin, TiffImagePlugin, TiffTags
 
 EasyID3.RegisterTXXXKey("description", "Description")
 
 _IMAGE_EXTS = {"png", "jpg", "jpeg", "webp", "tif", "tiff", "bmp", "gif"}
+# The tags it takes to show a TIFF: its size, colours, compression, inks, print size, and which side is up.
+_TIFF_PICTURE = {256, 257, 258, 259, 262, 266, 274, 277, 278, 279, 282, 283, 284, 296, 317, 322, 323, 325, 332, 338, 339}
 _AUDIO_EXTS = {"mp3", "flac", "ogg", "m4a", "mp4", "opus", "wav", "aiff"}
 _VIDEO_EXTS = {"mp4", "mov", "mkv", "webm", "avi", "m4v", "flv", "ts"}
 
@@ -406,6 +409,30 @@ def _strip_pdf(src, out):
         return len(doc.pages)
 
 
+def _copy_tiff_picture(src, out, keep_icc):
+    """Write a new TIFF with the stored pixels and the tags to show them. Pillow opens 16-bit colours as 8-bit."""
+    with Image.open(src) as im:
+        old = im.tag_v2
+    tags = TiffImagePlugin.ImageFileDirectory_v2(prefix=old.prefix)
+    for tag in _TIFF_PICTURE | ({TiffImagePlugin.ICCPROFILE} if keep_icc else set()):
+        if tag in old:
+            tags.tagtype[tag] = TiffTags.LONG if old.tagtype[tag] == TiffTags.LONG8 else old.tagtype[tag]
+            tags[tag] = old[tag]
+    tiled = TiffImagePlugin.TILEOFFSETS in old
+    place = TiffImagePlugin.TILEOFFSETS if tiled else TiffImagePlugin.STRIPOFFSETS
+    sizes = old[TiffImagePlugin.TILEBYTECOUNTS if tiled else TiffImagePlugin.STRIPBYTECOUNTS]
+    places = list(itertools.accumulate(sizes[:-1], initial=0))
+    tags.tagtype[place], tags[place] = TiffTags.LONG, tuple(places)
+    if tiled:                               # Pillow counts strips from the end of the tags, but tiles from the start of the file
+        start = 8 + len(tags.tobytes(8))
+        tags[place] = tuple(start + position for position in places)
+    with open(src, "rb") as f, open(out, "wb") as copy:
+        tags.save(copy)
+        for position, size in zip(old[place], sizes):
+            f.seek(position)
+            copy.write(f.read(size))
+
+
 def _strip_metadata(src, out_dir, keep_icc, keep_orientation):
     ext = os.path.splitext(src)[1].lower().lstrip(".") or "bin"
     out = os.path.join(out_dir, f"stripped.{ext}")
@@ -413,6 +440,10 @@ def _strip_metadata(src, out_dir, keep_icc, keep_orientation):
     if ext in _IMAGE_EXTS:
         with Image.open(src) as im:
             _require_single_frame(im)
+            if im.format == "TIFF" and ext in ("tif", "tiff") and im.mode in ("RGB", "RGBA", "CMYK") and max(im.tag_v2.get(258, (8,))) > 8:
+                im.load()                   # finds a damaged file
+                _copy_tiff_picture(src, out, keep_icc)
+                return out, ext, {"width": im.width, "height": im.height, "mode": im.mode}
             icc = im.info.get("icc_profile") if keep_icc else None
             # Read this first: Pillow turns a TIFF, and drops its tag, as soon as the pixels load.
             turned = im.getexif().get(ExifTags.Base.Orientation, 1) >= 5 and (keep_orientation or im.format == "TIFF")

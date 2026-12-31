@@ -16,7 +16,7 @@ import piexif
 from mutagen.apev2 import APEv2
 from mutagen.flac import FLAC, Picture
 from mutagen.wave import RiffFile
-from PIL import ExifTags, Image, ImageCms, JpegImagePlugin, PngImagePlugin
+from PIL import ExifTags, Image, ImageCms, JpegImagePlugin, PngImagePlugin, TiffImagePlugin
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src"))
 import adapter  # noqa: E402
@@ -399,6 +399,44 @@ class TestPiexifAdapter(unittest.TestCase):
                     self.assertNotIn(315, im.getexif())
                     if ext == "tif":
                         self.assertEqual(im.info["compression"], "tiff_lzw")
+
+    def test_strip_keeps_the_16_bit_colours_of_a_tiff(self):
+        def stored(path):
+            """The tags of a TIFF, and its strips or tiles as they are in the file."""
+            with Image.open(path) as im, open(path, "rb") as f:
+                tags = dict(im.tag_v2)      # Pillow drops the tag for turned pictures from the list as it loads them
+                im.load()
+                place, sizes = (324, 325) if 324 in tags else (273, 279)
+                parts = []
+                for start, size in zip(tags.pop(place), tags[sizes]):
+                    f.seek(start)
+                    parts.append(f.read(size))
+                return tags, parts, im.size, im.tobytes()
+
+        src = os.path.join(self.tmp.name, "scan.tif")
+        for order, tiled in ((b"II", False), (b"MM", True)):
+            parts = [zlib.compress(struct.pack(f"{'<' if order == b'II' else '>'}768H", *range(first, first + 768 * 41, 41)))
+                     for first in (3, 32000)]
+            tags = TiffImagePlugin.ImageFileDirectory_v2(prefix=order)
+            shape = {322: 16, 323: 16, 325: tuple(map(len, parts))} if tiled else {278: 8, 279: tuple(map(len, parts))}
+            picture = {256: 32, 257: 16, 258: (16, 16, 16), 259: 8, 262: 2, 274: 6, 277: 3, 282: 300.0, 283: 150.0, 296: 2, **shape}
+            for tag, value in {**picture, 270: "Dana's desk", 315: "Dana", 700: b"<x>Dana</x>", 34675: b"profile"}.items():
+                tags[tag] = value
+            place = 324 if tiled else 273
+            tags.tagtype[place], tags[place] = 4, (0, 0)
+            start = 8 + len(tags.tobytes(8)) if tiled else 0        # Pillow counts strips from the end of the tags
+            tags[place] = (start, start + len(parts[0]))
+            with open(src, "wb") as f:
+                tags.save(f)
+                f.write(b"".join(parts))
+            self.assertEqual(stored(src)[1], parts)
+            for keep_icc in (True, False):
+                with self.subTest(tiled=tiled, keep_icc=keep_icc):
+                    out, _, props = adapter._strip_metadata(src, self.tmp.name, keep_icc, True)
+                    self.assertEqual(stored(out), ({**picture, 34675: b"profile"} if keep_icc else picture, parts, *stored(src)[2:]))
+                    self.assertEqual(props, {"width": 16, "height": 32, "mode": "RGB"})
+                    with open(out, "rb") as f:
+                        self.assertNotIn(b"Dana", f.read())
 
     def test_strip_removes_flac_artwork(self):
         path = os.path.join(self.tmp.name, "song.flac")
