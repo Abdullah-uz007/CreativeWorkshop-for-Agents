@@ -644,6 +644,30 @@ class TestPiexifAdapter(unittest.TestCase):
                         with open(out, "rb") as f:
                             self.assertNotIn(b"Dana", f.read())
 
+    def test_strip_turns_a_scan_without_a_compression_tag(self):
+        src = os.path.join(self.tmp.name, "scan.tif")
+        tags = TiffImagePlugin.ImageFileDirectory_v2(prefix=b"II")
+        for tag, value in {256: 2, 257: 1, 258: (16, 16, 16), 262: 2, 274: 6,
+                           277: 3, 278: 1, 279: (12,)}.items():
+            tags[tag] = value
+        tags.tagtype[273], tags[273] = 4, (0,)
+        pixels = struct.pack("<6H", 17, 4095, 65534, 115, 32768, 60129)
+        with open(src, "wb") as f:
+            tags.save(f)
+            f.write(pixels)
+        with Image.open(src) as original:
+            self.assertNotIn(259, original.tag_v2)
+            original.load()
+        out, _, _ = adapter._strip_metadata(src, self.tmp.name, False, True)
+        with Image.open(out) as turned:
+            self.assertEqual(turned.size, (1, 2))
+            self.assertNotIn(274, turned.tag_v2)
+            self.assertEqual(turned.tag_v2[258], (16, 16, 16))
+            start = turned.tag_v2[273][0]
+        with open(out, "rb") as f:
+            f.seek(start)
+            self.assertEqual(f.read(12), pixels)
+
     def test_strip_refuses_to_turn_unsupported_16_bit_layouts(self):
         for separate in (True, False):
             with self.subTest(separate=separate):

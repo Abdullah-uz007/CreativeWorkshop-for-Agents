@@ -453,7 +453,7 @@ def _copy_tiff_picture(src, out, keep_icc, turn):
         high, low = _half_of_tiff(src, False), _half_of_tiff(src, True)
         pixels = bytearray(2 * len(high))
         pixels[0::2], pixels[1::2] = (low, high) if prefix == b"II" else (high, low)
-        if stored[259] != 1:
+        if stored.get(259, 1) != 1:
             pixels, stored[259] = zlib.compress(pixels), 8
         for tag in (266, 317, 322, 323, 325):   # how the old strips or tiles were cut and packed
             stored.pop(tag, None)
