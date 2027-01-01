@@ -82,6 +82,16 @@ class Slides(unittest.TestCase):
         self.assertEqual(page.shape, picture.shape)
         self.assertLess(np.abs(page.astype(int) - picture).mean(), delta)
 
+    def test_a_slide_shown_for_exactly_the_minimum_is_included(self):
+        middle = card("Outline", "Schedule", "Budget")
+        for seconds, expected in ((1.5, 2), (2, 3), (2.5, 3)):
+            with self.subTest(seconds=seconds):
+                path = film(self.folder, [(RIVER, 3), (middle, seconds), (SEA, 3)])
+                pages, _ = self.take(path, min_seconds=2)
+                self.assertEqual(len(pages), expected)
+                if expected == 3:
+                    self.same(pages[1], middle)
+
     def test_a_slide_that_comes_back_or_fills_up_has_one_page(self):
         steps = [card("Plan", *("read", "write", "rest")[:n]) for n in (1, 2, 3)]
         path = film(self.folder, [(RIVER, 4), *((step, 3) for step in steps), (RIVER, 3), (SEA, 4)])

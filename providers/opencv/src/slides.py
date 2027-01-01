@@ -111,7 +111,8 @@ def still(clip, crop, change, seconds):
         if calm and start is None:
             start = look
         elif not calm and start is not None:
-            if look - start >= seconds * RATE:
+            # A run of equal adjacent pairs includes the first picture of the first pair.
+            if look - start + 1 >= seconds * RATE:
                 show = look - 1             # the last look could already be fading
                 found.append((start, look, show, busy[show]))
             start = None
