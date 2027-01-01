@@ -150,8 +150,7 @@ class Slide:
         marks = self.marks[~other.busy[self.marks]]
         if len(marks) < len(self.marks) / 2:            # most of it is where the other one plays a film
             return False
-        here, there = self.small.reshape(-1, 3)[marks], other.small.reshape(-1, 3)[marks]
-        gone = marks[np.any(np.abs(here.astype(np.int16) - there) > DIFFERENT, axis=1)]
+        gone = marks[_different(cv2.absdiff(self.small, other.small)).ravel()[marks]]
         if len(gone) > GONE * len(marks):
             return False
         row, column = np.divmod(gone, self.columns * CELL)
