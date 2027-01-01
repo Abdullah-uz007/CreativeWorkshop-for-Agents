@@ -47,7 +47,14 @@ is used for all of them. If nothing does, it stops and asks for `--dates day-mon
 guess would draw a wrong plan. When some dates could be read both ways, `dates_to_check` in the result shows how one of them was read.
 
 A programme that ends after midnight works, such as `22:00` to `01:00`. If something also starts after midnight,
-write the date with the time.
+write the date in every cell:
+
+```csv
+What,Start,End
+Doors,2026-03-20 18:00,2026-03-20 22:00
+Party,2026-03-20 22:00,2026-03-21 01:00
+Cleanup,2026-03-21 01:00,2026-03-21 02:30
+```
 
 ## Limits
 
