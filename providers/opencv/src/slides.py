@@ -205,6 +205,12 @@ def uncover(slides, seconds, change):
         above, below = (list(side) for side in zip(*both)) if both else ([], [])
         return lines[above].sum() > lines[below].sum() and seconds[above].sum() < seconds[below].sum()
 
+    def comes_and_goes(part, on):
+        """Whether it goes away while the slide stays, and is on several different slides."""
+        shown = np.flatnonzero(on)
+        return (sum(on[a] and not on[b] for _, a, b in pops) >= AWAY
+                and 1 + sum(not same_but(part, a, b) for a, b in zip(shown, shown[1:])) >= TIMES)
+
     pops = [(_largest(changed(n, n + 1)), n, n + 1) for n in range(len(slides) - 1)]
     pops = [pop for pop in pops if pop[0] and same_but(*pop)]           # only this part changes from one to the next
     looks = []                                                          # (part, which slides look like one of them there)
@@ -214,16 +220,16 @@ def uncover(slides, seconds, change):
             if lines[n].any() and not any(part == known and on[n] for known, on in looks):
                 differ = np.abs(there.astype(np.int16) - there[n]) > DIFFERENT
                 looks.append((part, differ.sum((1, 2)) <= GONE * (lines | lines[n]).sum((1, 2))))
-    looks = [look for look in looks if on_top(*look)]
-    while pops and looks:
+    # Each look is judged by all the pops, since the first one may leave too few to judge the second.
+    looks = [look for look in looks if on_top(*look) and comes_and_goes(*look)]
+    while looks:
         part, on = max(looks, key=lambda look: sum(look[1][a] != look[1][b] for _, a, b in pops))
-        shown = np.flatnonzero(on)
-        if (1 + sum(not same_but(part, a, b) for a, b in zip(shown, shown[1:])) < TIMES
-                or sum(on[a] and not on[b] for _, a, b in pops) < AWAY):
+        left = [pop for pop in pops if on[pop[1]] == on[pop[2]]]
+        if len(left) == len(pops):
             break
-        for n in shown:
+        for n in np.flatnonzero(on):
             slides[n].cover(part)
-        pops = [pop for pop in pops if on[pop[1]] == on[pop[2]]]
+        pops = left
 
 
 def _any(looks):

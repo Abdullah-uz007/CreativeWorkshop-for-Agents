@@ -28,6 +28,18 @@ def card(title, *lines, size=(640, 360), paper=255):
 RIVER, SEA, DELTA = card("Rivers", "shape the land"), card("The sea", "has its tides"), card("Deltas", "grow slowly")
 
 
+def footed(slide):
+    return cv2.putText(slide, "A talk on water", (250, 350), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (90, 90, 90), 1, cv2.LINE_AA)
+
+
+def barred(slide, number, moved=0):
+    """The bar of a presentation program over the foot of a slide. Some of its buttons can be a little further to the right."""
+    picture = cv2.rectangle(slide.copy(), (20, 318), (340, 356), (30, 30, 30), -1)
+    for n, x in enumerate(range(40, 320, 40)):
+        cv2.circle(picture, (x + 6 * (n < moved), 337), 7, (230, 230, 230), 2, cv2.LINE_AA)
+    return cv2.putText(picture, str(number), (325, 342), cv2.FONT_HERSHEY_SIMPLEX, 0.4, (230, 230, 230), 1, cv2.LINE_AA)
+
+
 def film(folder, parts, *options, name="talk.mp4"):
     """A video of (picture, seconds), or of (function of the number of the frame, seconds)."""
     path, frames = os.path.join(folder, name), []
@@ -156,17 +168,10 @@ class Slides(unittest.TestCase):
 
     def test_buttons_that_pop_up_make_no_slides(self):
         """The bar of a presentation program over the foot of the slides, whenever the mouse moves."""
-        plain = [card(title, *lines) for title, *lines in (("Rivers", "shape the land"), ("The sea", "has its tides"), ("Deltas", "grow slowly"),
-                                                           ("Lakes", "are still", "and deep", "and cold", "and old", "and blue"))]
-        for picture in plain:
-            cv2.putText(picture, "A talk on water", (250, 350), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (90, 90, 90), 1, cv2.LINE_AA)
-        barred = [picture.copy() for picture in plain]
-        for number, picture in enumerate(barred, 1):
-            cv2.rectangle(picture, (20, 318), (340, 356), (30, 30, 30), -1)
-            for x in range(40, 320, 40):
-                cv2.circle(picture, (x, 337), 7, (230, 230, 230), 2, cv2.LINE_AA)
-            cv2.putText(picture, str(number), (325, 342), cv2.FONT_HERSHEY_SIMPLEX, 0.4, (230, 230, 230), 1, cv2.LINE_AA)
-        parts = [(plain[0], 6), (barred[0], 3), (barred[1], 3), (plain[1], 6), (barred[1], 3), (plain[2], 6), (barred[2], 3), (barred[3], 3), (plain[3], 6)]
+        plain = [footed(card(*lines)) for lines in (("Rivers", "shape the land"), ("The sea", "has its tides"), ("Deltas", "grow slowly"),
+                                                    ("Lakes", "are still", "and deep", "and cold", "and old", "and blue"))]
+        bars = [barred(picture, number) for number, picture in enumerate(plain, 1)]
+        parts = [(plain[0], 6), (bars[0], 3), (bars[1], 3), (plain[1], 6), (bars[1], 3), (plain[2], 6), (bars[2], 3), (bars[3], 3), (plain[3], 6)]
         noise = np.random.default_rng(5).integers(0, 255, (40, 9, 16, 3), np.uint8)
 
         def beside(slide):
@@ -182,6 +187,26 @@ class Slides(unittest.TestCase):
             for page, picture in zip(pages, plain, strict=True):
                 self.same(page[90:], picture[90:])
             self.assertEqual(shown, [[[0, 8.5]], [[9, 20.5]], [[21, 29.5]], [[30, 38.5]]])
+
+    def test_buttons_that_move_a_little_from_slide_to_slide(self):
+        """The number of the slide gets wider, for example. The first and the last bar are not alike, but both are like the ones between."""
+        plain = [footed(card(*lines)) for lines in (("Rivers", "shape the land"), ("The sea", "has its tides"), ("Deltas", "grow slowly"),
+                                                    ("Lakes", "are still"), ("Rain", "falls down"))]
+        parts = [(plain[0], 6)]
+        for number, (picture, moved) in enumerate(zip(plain, (0, 0, 3, 3, 6))):
+            parts += [(barred(picture, number, moved), 3), (picture, 6)]
+        pages, _ = self.take(film(self.folder, parts))
+        for page, picture in zip(pages, plain, strict=True):
+            self.same(page, picture)
+
+    def test_what_comes_and_goes_on_one_slide_is_kept(self):
+        """It could be an answer that is shown twice. A page too many is better than one that is missing."""
+        asked = footed(card("Rivers", "How long is the Nile?"))
+        answer = cv2.rectangle(asked.copy(), (200, 290), (460, 356), (60, 160, 60), -1)
+        cv2.putText(answer, "6650 km", (230, 340), cv2.FONT_HERSHEY_SIMPLEX, 1.4, (255, 255, 255), 3, cv2.LINE_AA)
+        pages, _ = self.take(film(self.folder, [(asked, 6), (answer, 3), (asked, 6), (answer, 3), (asked, 6), (SEA, 4)]))
+        for page, picture in zip(pages, (asked, answer, SEA), strict=True):
+            self.same(page, picture)
 
     def test_the_foot_of_the_slides_is_not_what_pops_up(self):
         """A browser shows another address there each time, so the foot below it is what looks the same on all slides."""
