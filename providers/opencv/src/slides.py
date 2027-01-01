@@ -1,6 +1,6 @@
 """Take the slides out of a recorded talk: one PDF page for each picture that stands still.
 
-The video is looked at twice a second, on small gray copies cut into cells. A cell that keeps changing, such as the
+The video is looked at twice a second, on small colour copies cut into cells. A cell that keeps changing, such as the
 camera picture of the speaker, a clock or a film on the slide, says nothing about the slide and is left out. What
 stands still between two changes of the other cells is a slide. What pops up over several slides, such as the buttons
 of a presentation program, is no part of them.
@@ -17,7 +17,7 @@ import surface
 
 RATE = 2                    # looks a second
 SIDE, CELL = 480, 15        # pixels of the long side of the small copies, and of the cells they are cut into
-DIFFERENT = 20              # gray levels, more than compression changes in a picture that stands still
+DIFFERENT = 20              # levels per channel, more than compression changes in a picture that stands still
 SPOT = 8                    # pixels that must differ before a cell counts as changed
 WORD = 4                    # changed cells side by side are a new word, however small. A mouse pointer has two at most.
                             # Above one percent of change a word has to be longer in the same measure
@@ -57,6 +57,11 @@ def _small(width, height):
     return tuple(max(2, round(side * scale / CELL)) * CELL for side in (width, height))
 
 
+def _different(delta):
+    """Mark a pixel if any colour channel passes the threshold."""
+    return cv2.inRange(delta, (0, 0, 0), (DIFFERENT,) * 3) == 0
+
+
 def _cells(mask):
     """Which cells of a small copy hold enough marked pixels."""
     height, width = mask.shape
@@ -93,11 +98,11 @@ def still(clip, crop, change, seconds):
     """[(first look, last look, look to show, busy cells)] for every stretch in which nothing but busy cells changes."""
     size, moved, before = _small(*crop[2:]), [], None
     filters = f"{_looks(crop)},scale={size[0]}:{size[1]}:flags=area"
-    with closing(clip.pictures(["-vf", filters], size, "gray")) as pictures:
+    with closing(clip.pictures(["-vf", filters], size, "bgr24")) as pictures:
         for picture in pictures:
             picture = cv2.blur(picture, (3, 3))
             if before is not None:
-                moved.append(_cells(cv2.absdiff(before, picture) > DIFFERENT))
+                moved.append(_cells(_different(cv2.absdiff(before, picture))))
             before = picture
     if not moved:
         return []
@@ -130,10 +135,10 @@ class Slide:
     def __init__(self, picture, busy):
         self.shown, self.busy = [], np.kron(busy, np.ones((CELL, CELL), bool)).ravel()
         height, width = (side * CELL for side in busy.shape)
-        small = cv2.resize(cv2.cvtColor(picture, cv2.COLOR_BGR2GRAY), (width, height), interpolation=cv2.INTER_AREA)
+        small = cv2.resize(picture, (width, height), interpolation=cv2.INTER_AREA)
         small = cv2.blur(small, (3, 3))
-        edges = cv2.morphologyEx(small, cv2.MORPH_GRADIENT, np.ones((3, 3), np.uint8)) > DIFFERENT
-        self.small, self.marks = small.ravel().astype(np.int16), np.flatnonzero(edges.ravel() & ~self.busy)
+        edges = _different(cv2.morphologyEx(small, cv2.MORPH_GRADIENT, np.ones((3, 3), np.uint8)))
+        self.small, self.marks = small, np.flatnonzero(edges.ravel() & ~self.busy)
         self.cells, self.columns = busy.size, busy.shape[1]
         self.covered = 0                                    # things that lie on it
         self.size = picture.shape[1], picture.shape[0]
@@ -145,7 +150,8 @@ class Slide:
         marks = self.marks[~other.busy[self.marks]]
         if len(marks) < len(self.marks) / 2:            # most of it is where the other one plays a film
             return False
-        gone = marks[np.abs(self.small[marks] - other.small[marks]) > DIFFERENT]
+        here, there = self.small.reshape(-1, 3)[marks], other.small.reshape(-1, 3)[marks]
+        gone = marks[np.any(np.abs(here.astype(np.int16) - there) > DIFFERENT, axis=1)]
         if len(gone) > GONE * len(marks):
             return False
         row, column = np.divmod(gone, self.columns * CELL)
@@ -179,7 +185,7 @@ def uncover(slides, seconds, change):
     It looks the same on different slides, and it goes away again while the slide stays. New words on a slide do not.
     When in doubt nothing is left out: a slide that comes twice is better than one that is hidden.
     """
-    small = np.array([slide.small for slide in slides], np.uint8).reshape(len(slides), -1, slides[0].columns * CELL)
+    small = np.array([cv2.cvtColor(slide.small, cv2.COLOR_BGR2GRAY) for slide in slides])
     marks, busy = np.zeros(small.shape, bool), np.array([slide.busy for slide in slides]).reshape(small.shape)
     for mark, slide in zip(marks, slides):
         mark.ravel()[slide.marks] = True

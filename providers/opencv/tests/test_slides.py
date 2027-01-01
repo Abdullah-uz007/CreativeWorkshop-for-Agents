@@ -208,6 +208,15 @@ class Slides(unittest.TestCase):
         for page, picture in zip(pages, full, strict=True):
             self.same(page, picture)
 
+    def test_a_change_of_colour_alone_can_be_a_new_slide(self):
+        red, green = card("Status"), card("Status")
+        red[130:230, 220:420] = (54, 67, 244)
+        green[130:230, 220:420] = (80, 175, 76)
+        pages, shown = self.take(film(self.folder, [(red, 4), (green, 4)]))
+        self.assertEqual(len(pages), 2)
+        self.same(pages[0], red)
+        self.same(pages[1], green)
+
     def test_slides_that_differ_in_one_line(self):
         titles = ("Continuity", "Avoid a power vacuum", "Talent development", "Too busy", "Attitude of leaders", "Look for a mentor")
         cards = [cv2.putText(card(title), "a talk, page by page", (30, 345), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (90, 90, 90), 1, cv2.LINE_AA) for title in titles]
