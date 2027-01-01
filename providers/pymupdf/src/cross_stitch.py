@@ -83,15 +83,17 @@ def pattern(path, s):
     if picture.mode.startswith(("I", "F")):
         picture = deep_gray.eight_bit(picture)
     profile = picture.info.get("icc_profile")
-    if picture.mode not in ("L", "CMYK") or picture.has_transparency_data:
-        picture = picture.convert("RGBA" if picture.has_transparency_data else "RGB")
+    opacity = picture.convert("RGBA").getchannel("A") if picture.has_transparency_data else None
+    if picture.mode not in ("L", "RGB", "CMYK"):
+        picture = picture.convert("RGBA").convert("L" if picture.mode == "LA" else "RGB")       # a gray profile fits gray pixels only
     if profile:         # threads are bought by the colours that viewers show
         try:
-            picture = ImageCms.profileToProfile(picture, io.BytesIO(profile), ImageCms.createProfile("sRGB"),
-                                                outputMode="RGBA" if picture.mode == "RGBA" else "RGB")
+            picture = ImageCms.profileToProfile(picture, io.BytesIO(profile), ImageCms.createProfile("sRGB"), outputMode="RGB")
         except ImageCms.PyCMSError:
             pass        # a damaged profile: viewers show the colours as they are
     picture = picture.convert("RGBA")
+    if opacity:
+        picture.putalpha(opacity)
     wide = int(s.get("width_stitches", 80))
     high = round(wide * picture.height / picture.width)
     if not 1 <= high <= 600:

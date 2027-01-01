@@ -26,13 +26,21 @@ def _in_srgb(image):
     if not profile:
         return image
     pixels = image
-    if image.mode in ("P", "PA") or image.has_transparency_data:
-        pixels = image.convert("RGBA" if image.has_transparency_data else "RGB")
+    if image.mode == "I;16" and image.has_transparency_data:
+        solid = [255] * 65536           # convert() would clip the 16 bits
+        solid[image.info["transparency"]] = 0
+        opacity = image.convert("I").point(solid, "L")
+    elif image.mode == "P" or image.has_transparency_data:
+        rgba = image.convert("RGBA")
+        opacity = rgba.getchannel("A")
+        pixels = rgba.convert("L" if image.mode in ("L", "LA") else "RGB")      # a gray profile fits gray pixels only
     try:
-        return ImageCms.profileToProfile(pixels, io.BytesIO(profile), ImageCms.createProfile("sRGB"),
-                                         outputMode="RGBA" if pixels.mode == "RGBA" else "RGB")
+        shown = ImageCms.profileToProfile(pixels, io.BytesIO(profile), ImageCms.createProfile("sRGB"), outputMode="RGB")
     except ImageCms.PyCMSError:
         return image
+    if image.has_transparency_data:
+        shown.putalpha(opacity)
+    return shown
 
 
 def _readable(path, folder):
