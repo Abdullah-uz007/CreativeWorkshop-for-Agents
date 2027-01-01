@@ -438,12 +438,18 @@ def _strip_metadata(src, out_dir, keep_icc, keep_orientation):
     if ext in _IMAGE_EXTS:
         with Image.open(src) as im:
             _require_single_frame(im)
-            if ext == "png" and im.format == "PNG" and not (
-                    keep_orientation and im.getexif().get(ExifTags.Base.Orientation, 1) in range(2, 9)):
-                im.load()                       # finds a damaged file
-                kept = _PNG_PICTURE | (_PNG_COLOUR if keep_icc else set())
-                _write_png(out, ((name, data) for name, data in _png_chunks(src) if name in kept))
-                return out, ext, {"width": im.width, "height": im.height, "mode": im.mode}
+            if ext == "png" and im.format == "PNG":
+                if not (keep_orientation and im.getexif().get(ExifTags.Base.Orientation, 1) in range(2, 9)):
+                    im.load()                   # finds a damaged file
+                    kept = _PNG_PICTURE | (_PNG_COLOUR if keep_icc else set())
+                    _write_png(out, ((name, data) for name, data in _png_chunks(src) if name in kept))
+                    return out, ext, {"width": im.width, "height": im.height, "mode": im.mode}
+                # The turn below would save 16-bit colour and alpha channels at 8 bits.
+                _, header = next(_png_chunks(src))
+                depth, colour = header[8:10]
+                if depth == 16 and colour in (2, 4, 6):
+                    raise ValueError("Turning this 16-bit PNG would lose precision. Turn it in a 16-bit editor first, "
+                                     "or switch keep_orientation off to keep the stored pixels without the orientation tag.")
             icc = im.info.get("icc_profile") if keep_icc else None
             # Read this first: Pillow turns a TIFF, and drops its tag, as soon as the pixels load.
             turned = im.getexif().get(ExifTags.Base.Orientation, 1) >= 5 and (keep_orientation or im.format == "TIFF")

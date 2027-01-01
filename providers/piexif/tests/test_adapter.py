@@ -359,6 +359,18 @@ class TestPiexifAdapter(unittest.TestCase):
                 data += struct.pack(">I", len(body)) + name + body + struct.pack(">I", zlib.crc32(name + body))
             return data
 
+        orientation = Image.Exif()
+        orientation[274] = 6
+        turned = os.path.join(self.tmp.name, "sideways.png")
+        with open(turned, "wb") as f:
+            f.write(png((b"eXIf", orientation.tobytes()[6:])))
+        with self.assertRaisesRegex(ValueError, "16-bit PNG.*keep_orientation"):
+            adapter._strip_metadata(turned, self.tmp.name, True, True)
+        self.assertFalse(os.path.exists(os.path.join(self.tmp.name, "stripped.png")))
+        unchanged, _, _ = adapter._strip_metadata(turned, self.tmp.name, True, False)
+        with open(unchanged, "rb") as f:
+            self.assertEqual(f.read(), png())
+
         private = ((b"tEXt", b"Title\0Old"), (b"tEXt", b"Comment\0Kept"), (b"iTXt", b"XML:com.adobe.xmp\0\0\0\0\0<x/>"),
                    (b"tIME", b"\7\xe8\1\2\3\4\5"))
         src = os.path.join(self.tmp.name, "deep.png")
