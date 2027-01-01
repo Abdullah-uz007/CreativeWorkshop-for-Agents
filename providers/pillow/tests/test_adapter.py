@@ -535,6 +535,9 @@ class Adapter(unittest.TestCase):
                     logo = Image.new("RGBA", (300, 200), (0, 0, 0, 0) if mode == "RGBA" else "white")
                     logo.paste((220, 30, 30, 255), (20, 20, 280, 180))
                     path = os.path.join(self.dir, "logo.png")
+                    # A palette made from RGBA carries a transparency table even when every entry is opaque.
+                    if mode == "P":
+                        logo = logo.convert("RGB").quantize()
                     logo.convert(mode).save(path, **({"icc_profile": profile} if profile else {}))
                     wanted = ImageColor.getrgb(seen)
                     palette = self.invoke("image.analyze.palette@1", {"colors": 2}, path)["result"]["outputs"]["palette"]["props"]

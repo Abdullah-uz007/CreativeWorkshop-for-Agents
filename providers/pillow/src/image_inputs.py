@@ -159,6 +159,8 @@ def _optimize_color_mode_losslessly(img):
             img = img.convert("LA" if img.mode in ("1", "L") else "RGBA")
         alpha = img.getchannel("A")
         img = img.getchannel("L") if img.mode == "LA" else img.convert("RGB")
+    elif img.mode == "P":
+        img = img.convert("RGB")
     img = _convert_to_srgb_losslessly(img)
     if img.mode != "RGB":
         img = img.convert("RGB")

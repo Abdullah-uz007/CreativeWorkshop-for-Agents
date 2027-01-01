@@ -1409,6 +1409,8 @@ def analyze_palette(image, s, output_dir):
     rgb = _optimize_color_mode_losslessly(image)
     # Downscale very large images for fast median-cut quantisation.
     if max(rgb.size) > 512:
+        if rgb is image:
+            rgb = rgb.copy()
         rgb.thumbnail((512, 512), Image.Resampling.BILINEAR)
     if rgb.mode == "RGBA":
         # Fully transparent pixels are not part of the picture, whatever colour they store.
