@@ -609,17 +609,60 @@ class TestPiexifAdapter(unittest.TestCase):
             tags.tagtype[place], tags[place] = 4, (0, 0)
             start = 8 + len(tags.tobytes(8)) if tiled else 0        # Pillow counts strips from the end of the tags
             tags[place] = (start, start + len(parts[0]))
-            with open(src, "wb") as f:
-                tags.save(f)
-                f.write(b"".join(parts))
-            self.assertEqual(stored(src)[1], parts)
-            for keep_icc in (True, False):
-                with self.subTest(tiled=tiled, keep_icc=keep_icc):
-                    out, _, props = adapter._strip_metadata(src, self.tmp.name, keep_icc, True)
-                    self.assertEqual(stored(out), ({**picture, 34675: b"profile"} if keep_icc else picture, parts, *stored(src)[2:]))
-                    self.assertEqual(props, {"width": 16, "height": 32, "mode": "RGB"})
-                    with open(out, "rb") as f:
-                        self.assertNotIn(b"Dana", f.read())
+            endian = "<" if order == b"II" else ">"
+            samples = [struct.unpack(endian + "768H", zlib.decompress(part)) for part in parts]
+            rows = [[samples[x // 16 if tiled else y // 8][i:i+3]
+                     for x in range(32)
+                     for i in [3 * (y * 16 + x % 16 if tiled else y % 8 * 32 + x)]] for y in range(16)]
+            for note in range(1, 9):
+                tags[274] = note
+                with open(src, "wb") as f:
+                    tags.save(f)
+                    f.write(b"".join(parts))
+                for keep in (False, True):
+                    with self.subTest(tiled=tiled, note=note, keep=keep):
+                        out, _, props = adapter._strip_metadata(src, self.tmp.name, keep, keep)
+                        after, chunks, _, _ = stored(out)
+                        self.assertNotIn(274, after)
+                        self.assertEqual(after.get(34675), b"profile" if keep else None)
+                        expected = rows
+                        if keep and note in (5, 6, 7, 8):
+                            expected = list(zip(*expected))
+                        if keep and note in (2, 3, 6, 7):
+                            expected = [row[::-1] for row in expected]
+                        if keep and note in (3, 4, 7, 8):
+                            expected = expected[::-1]
+                        size = len(expected[0]), len(expected)
+                        self.assertEqual((after[256], after[257]), size)
+                        self.assertEqual((props["width"], props["height"]), size)
+                        self.assertEqual((after[282], after[283]), (150, 300) if keep and note >= 5 else (300, 150))
+                        if keep and note > 1:
+                            raw = b"".join(struct.pack(endian + "3H", *pixel) for row in expected for pixel in row)
+                            self.assertEqual(zlib.decompress(chunks[0]), raw)
+                        else:
+                            self.assertEqual(chunks, parts)
+                        with open(out, "rb") as f:
+                            self.assertNotIn(b"Dana", f.read())
+
+    def test_strip_refuses_to_turn_unsupported_16_bit_layouts(self):
+        for separate in (True, False):
+            with self.subTest(separate=separate):
+                channels = 3 if separate else 4
+                tags = TiffImagePlugin.ImageFileDirectory_v2(prefix=b"II")
+                strips = (8, 8, 8) if separate else (32,)
+                for tag, value in {256: 2, 257: 2, 258: (16,) * channels, 259: 1, 262: 2,
+                                   274: 6, 277: channels, 278: 2, 279: strips, 284: 2 if separate else 1}.items():
+                    tags[tag] = value
+                if not separate:
+                    tags[338] = (0,)
+                tags.tagtype[273], tags[273] = 4, (0, 8, 16) if separate else (0,)
+                src = os.path.join(self.tmp.name, "layout.tif")
+                with open(src, "wb") as f:
+                    tags.save(f)
+                    f.write(bytes(range(sum(strips))))
+                reason = "Separate colour planes" if separate else "Unnamed extra channel"
+                with self.assertRaisesRegex(ValueError, reason + ".*without loss.*keep_orientation off"):
+                    adapter._strip_metadata(src, self.tmp.name, True, True)
 
     def test_strip_removes_flac_artwork(self):
         path = os.path.join(self.tmp.name, "song.flac")
